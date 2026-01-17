@@ -1,0 +1,16 @@
+# WoW AddOn / general
+*.bak
+*.tmp
+Thumbs.db
+.DS_Store
+
+# Logs
+*.log
+
+# Editor
+.vscode/
+.idea/
+*.swp
+
+# Git
+*.orig

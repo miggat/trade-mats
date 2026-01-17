@@ -1,0 +1,9 @@
+## Interface: 20505
+## Title: TradeMats
+## Notes: Adds profession/recipe/skill info for Trade Goods tooltips.
+## Author: You
+## Version: 0.1.0
+## SavedVariables: TradeMatsDB
+
+ReagentData\ReagentData.xml
+TradeMats.lua
