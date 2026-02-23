@@ -175,7 +175,7 @@ local function warnMissingDepsOnce()
             missing[#missing + 1] = "ReagentRecipeClassic"
         end
         if not hasMtsl then
-            missing[#missing + 1] = "MissingTradeSkillsList_TBC"
+            missing[#missing + 1] = "TradeMats data (data/TradeMatsData.xml)"
         end
         if #missing > 0 then
             print("TradeMats: faltan dependencias: " .. table.concat(missing, ", "))

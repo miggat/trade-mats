@@ -1,0 +1,17 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+  <Script file="global_variables.lua"/>
+  <Script file="professions.lua"/>
+
+  <Script file="Alchemy/skills.lua"/>
+  <Script file="Blacksmithing/skills.lua"/>
+  <Script file="Cooking/skills.lua"/>
+  <Script file="Enchanting/skills.lua"/>
+  <Script file="Engineering/skills.lua"/>
+  <Script file="FirstAid/skills.lua"/>
+  <Script file="Fishing/skills.lua"/>
+  <Script file="Jewelcrafting/skills.lua"/>
+  <Script file="Leatherworking/skills.lua"/>
+  <Script file="Mining/skills.lua"/>
+  <Script file="Poisons/skills.lua"/>
+  <Script file="Tailoring/skills.lua"/>
+</Ui>
