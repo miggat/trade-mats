@@ -5,5 +5,6 @@
 ## Version: 0.1.0
 ## SavedVariables: TradeMatsDB
 
-ReagentData\ReagentData.xml
+## OptionalDeps: ReagentRecipeClassic, MissingTradeSkillsList_TBC
+
 TradeMats.lua

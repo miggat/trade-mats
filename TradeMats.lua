@@ -1,9 +1,45 @@
 local ADDON_NAME = ...
 
 local TradeMats = {}
-TradeMats._indexByReagentName = nil
+TradeMats._cacheUsesByReagentId = nil
+TradeMats._spellMetaBySpellId = nil
+TradeMats._professionKeyByName = nil
+TradeMats._warnedMissingDeps = false
+TradeMats._mtslLookupsReady = false
 
 local SEPARATOR_LINE = string.rep("-", 40)
+
+local function getMtslLocaleKey()
+    local loc = type(GetLocale) == "function" and GetLocale() or "enUS"
+    local map = {
+        enUS = "English",
+        enGB = "English",
+        esES = "Spanish",
+        esMX = "Mexican",
+        deDE = "German",
+        frFR = "French",
+        ptBR = "Portuguese",
+        ruRU = "Russian",
+        zhCN = "Chinese",
+        zhTW = "Taiwanese",
+        koKR = "Korean",
+    }
+    return map[loc] or "English"
+end
+
+local function getProfessionNameByKey(professionKey)
+    if type(MTSL_DATA) ~= "table" or type(MTSL_DATA["professions"]) ~= "table" then
+        return professionKey
+    end
+
+    local entry = MTSL_DATA["professions"][professionKey]
+    if type(entry) ~= "table" or type(entry.name) ~= "table" then
+        return professionKey
+    end
+
+    local localeKey = getMtslLocaleKey()
+    return entry.name[localeKey] or entry.name["English"] or professionKey
+end
 
 local function getBlizzardColor(name, fallbackR, fallbackG, fallbackB)
     local c = _G and _G[name]
@@ -24,6 +60,15 @@ local function getProfessionSkillDeltas(professionKey)
         engineering = { 15, 30 },
         cooking = { 10, 20 },
         firstaid = { 10, 20 },
+
+        Tailoring = { 15, 35 },
+        Blacksmithing = { 15, 35 },
+        Leatherworking = { 15, 35 },
+        Alchemy = { 10, 30 },
+        Enchanting = { 10, 25 },
+        Engineering = { 15, 30 },
+        Cooking = { 10, 20 },
+        ["First Aid"] = { 10, 20 },
     }
 
     local deltas = professionKey and map[professionKey]
@@ -68,8 +113,9 @@ end
 
 local function getDefaultEnabledProfessions()
     local enabled = {}
-    if type(ReagentData) == "table" and type(ReagentData["professions"]) == "table" then
-        for professionKey in pairs(ReagentData["professions"]) do
+
+    if type(MTSL_DATA) == "table" and type(MTSL_DATA["professions"]) == "table" then
+        for professionKey in pairs(MTSL_DATA["professions"]) do
             enabled[professionKey] = true
         end
     end
@@ -82,6 +128,26 @@ local function ensureDB()
     end
     if type(TradeMatsDB.enabledProfessions) ~= "table" then
         TradeMatsDB.enabledProfessions = getDefaultEnabledProfessions()
+    else
+        -- Migration: older versions used lowercase keys (e.g. "alchemy"); MTSL uses title case (e.g. "Alchemy").
+        local legacyMap = {
+            alchemy = "Alchemy",
+            blacksmithing = "Blacksmithing",
+            cooking = "Cooking",
+            enchanting = "Enchanting",
+            engineering = "Engineering",
+            firstaid = "First Aid",
+            leatherworking = "Leatherworking",
+            mining = "Mining",
+            poisons = "Poisons",
+            tailoring = "Tailoring",
+        }
+        for oldKey, newKey in pairs(legacyMap) do
+            if TradeMatsDB.enabledProfessions[oldKey] ~= nil and TradeMatsDB.enabledProfessions[newKey] == nil then
+                TradeMatsDB.enabledProfessions[newKey] = TradeMatsDB.enabledProfessions[oldKey]
+            end
+            TradeMatsDB.enabledProfessions[oldKey] = nil
+        end
     end
     if type(TradeMatsDB.minimap) ~= "table" then
         TradeMatsDB.minimap = { angle = 225 }
@@ -90,91 +156,147 @@ local function ensureDB()
     end
 end
 
-local function safeCall(fn)
-    if type(fn) == "function" then
-        local ok, err = pcall(fn)
-        if not ok then
-            -- Swallow errors: ReagentData is 3rd-party embedded data; we don't want to break loading.
+local function depsAvailable()
+    local hasRrc = type(ReagentRecipeClassic_Reagents) == "table"
+    local hasMtsl = type(MTSL_DATA) == "table" and type(MTSL_DATA["skills"]) == "table"
+    return hasRrc, hasMtsl
+end
+
+local function warnMissingDepsOnce()
+    if TradeMats._warnedMissingDeps then
+        return
+    end
+    TradeMats._warnedMissingDeps = true
+
+    local hasRrc, hasMtsl = depsAvailable()
+    if not hasRrc or not hasMtsl then
+        local missing = {}
+        if not hasRrc then
+            missing[#missing + 1] = "ReagentRecipeClassic"
+        end
+        if not hasMtsl then
+            missing[#missing + 1] = "MissingTradeSkillsList_TBC"
+        end
+        if #missing > 0 then
+            print("TradeMats: faltan dependencias: " .. table.concat(missing, ", "))
         end
     end
 end
 
-local function ensureReagentDataCraftedLoaded()
-    if type(ReagentData) ~= "table" then
-        return false
+local function ensureMtslLookups()
+    -- If we already built from real MTSL data, keep it.
+    if TradeMats._mtslLookupsReady and TradeMats._spellMetaBySpellId ~= nil and TradeMats._professionKeyByName ~= nil then
+        return
     end
 
-    -- Populate ReagentData['crafted'][profession] tables.
-    safeCall(ReagentData_LoadAlchemy)
-    safeCall(ReagentData_LoadBlacksmithing)
-    safeCall(ReagentData_LoadCooking)
-    safeCall(ReagentData_LoadEnchanting)
-    safeCall(ReagentData_LoadEngineering)
-    safeCall(ReagentData_LoadFirstAid)
-    safeCall(ReagentData_LoadLeatherworking)
-    safeCall(ReagentData_LoadMining)
-    safeCall(ReagentData_LoadPoisons)
-    safeCall(ReagentData_LoadTailoring)
-
-    -- Quest items aren't tradeskills, but some projects expect it loaded.
-    safeCall(ReagentData_LoadQuestItems)
-
-    return true
-end
-
-local function buildIndexByReagentName()
-    if not ensureReagentDataCraftedLoaded() then
-        return {}
+    -- Only build lookups when MTSL has its data loaded.
+    if type(MTSL_DATA) ~= "table" or type(MTSL_DATA["skills"]) ~= "table" then
+        TradeMats._mtslLookupsReady = false
+        TradeMats._spellMetaBySpellId = TradeMats._spellMetaBySpellId or {}
+        TradeMats._professionKeyByName = TradeMats._professionKeyByName or {}
+        return
     end
 
-    local crafted = ReagentData and ReagentData["crafted"]
-    if type(crafted) ~= "table" then
-        return {}
-    end
+    TradeMats._mtslLookupsReady = true
+    TradeMats._spellMetaBySpellId = {}
+    TradeMats._professionKeyByName = {}
 
-    local professions = (ReagentData and ReagentData["professions"]) or {}
-    local index = {}
-
-    for professionKey, recipes in pairs(crafted) do
-        if type(recipes) == "table" then
-            local professionName = professions[professionKey] or professionKey
-
-            for recipeName, recipeData in pairs(recipes) do
-                if type(recipeData) == "table" and type(recipeData.reagents) == "table" then
-                    local skill = tonumber(recipeData.skill) or 0
-
-                    for reagentName in pairs(recipeData.reagents) do
-                        if type(reagentName) == "string" and reagentName ~= "" then
-                            if index[reagentName] == nil then
-                                index[reagentName] = {}
-                            end
-
-                            index[reagentName][#index[reagentName] + 1] = {
-                                professionKey = professionKey,
-                                profession = professionName,
-                                recipe = recipeName,
-                                skill = skill,
-                            }
-                        end
-                    end
+    local professions = type(MTSL_DATA["professions"]) == "table" and MTSL_DATA["professions"] or {}
+    for professionKey, profEntry in pairs(professions) do
+        if type(profEntry) == "table" and type(profEntry.name) == "table" then
+            for _, localizedName in pairs(profEntry.name) do
+                if type(localizedName) == "string" and localizedName ~= "" then
+                    TradeMats._professionKeyByName[localizedName] = professionKey
                 end
             end
         end
     end
 
-    for _, uses in pairs(index) do
-        table.sort(uses, function(a, b)
-            if a.profession ~= b.profession then
-                return a.profession < b.profession
+    for professionKey, skills in pairs(MTSL_DATA["skills"]) do
+        if type(skills) == "table" then
+            for i = 1, #skills do
+                local s = skills[i]
+                if type(s) == "table" and type(s.id) == "number" then
+                    local spellId = s.id
+                    local minSkill = tonumber(s.min_skill) or 0
+                    if TradeMats._spellMetaBySpellId[spellId] == nil then
+                        TradeMats._spellMetaBySpellId[spellId] = {
+                            professionKey = professionKey,
+                            professionName = getProfessionNameByKey(professionKey),
+                            min_skill = minSkill,
+                        }
+                    end
+                end
             end
-            if a.skill ~= b.skill then
-                return a.skill < b.skill
-            end
-            return a.recipe < b.recipe
-        end)
+        end
+    end
+end
+
+local function getItemIdFromLink(itemLink)
+    if not itemLink then
+        return nil
     end
 
-    return index
+    if type(GetItemInfoInstant) == "function" then
+        local itemId = GetItemInfoInstant(itemLink)
+        if type(itemId) == "number" then
+            return itemId
+        end
+    end
+
+    local id = itemLink:match("item:(%d+)")
+    if id then
+        return tonumber(id)
+    end
+    return nil
+end
+
+local function buildUsesForReagentId(reagentItemId)
+    ensureMtslLookups()
+
+    if type(ReagentRecipeClassic_Reagents) ~= "table" then
+        return {}
+    end
+
+    local spells = ReagentRecipeClassic_Reagents[reagentItemId]
+    if type(spells) ~= "table" then
+        return {}
+    end
+
+    local uses = {}
+    for spellId in pairs(spells) do
+        local spellNum = tonumber(spellId)
+        if spellNum then
+            local recipeName = (type(GetSpellInfo) == "function" and GetSpellInfo(spellNum)) or nil
+            if type(recipeName) ~= "string" or recipeName == "" then
+                recipeName = tostring(spellNum)
+            end
+
+            local meta = TradeMats._spellMetaBySpellId and TradeMats._spellMetaBySpellId[spellNum] or nil
+            local professionKey = meta and meta.professionKey or nil
+            local professionName = meta and meta.professionName or "(Unknown)"
+            local minSkill = meta and meta.min_skill or 0
+
+            uses[#uses + 1] = {
+                professionKey = professionKey,
+                profession = professionName,
+                recipe = recipeName,
+                skill = minSkill,
+            }
+        end
+    end
+
+    table.sort(uses, function(a, b)
+        if a.profession ~= b.profession then
+            return a.profession < b.profession
+        end
+        if a.skill ~= b.skill then
+            return a.skill < b.skill
+        end
+        return a.recipe < b.recipe
+    end)
+
+    return uses
 end
 
 local function isTradeGoods(itemLink)
@@ -202,14 +324,17 @@ local function isTradeGoods(itemLink)
 end
 
 local function ensureIndex()
-    if TradeMats._indexByReagentName == nil then
-        TradeMats._indexByReagentName = buildIndexByReagentName()
+    if TradeMats._cacheUsesByReagentId == nil then
+        TradeMats._cacheUsesByReagentId = {}
     end
+    ensureMtslLookups()
 end
 
 local function getPlayerSkillByProfessionKey()
     local result = {}
-    if type(ReagentData) ~= "table" or type(ReagentData['reverseprofessions']) ~= "table" then
+    ensureMtslLookups()
+    local reverse = TradeMats._professionKeyByName
+    if type(reverse) ~= "table" then
         return result
     end
 
@@ -220,7 +345,7 @@ local function getPlayerSkillByProfessionKey()
             for i = 1, numLines do
                 local skillName, isHeader, _, skillRank = GetSkillLineInfo(i)
                 if (not isHeader) and type(skillName) == "string" and type(skillRank) == "number" then
-                    local professionKey = ReagentData['reverseprofessions'][skillName]
+                    local professionKey = reverse[skillName]
                     if professionKey ~= nil then
                         result[professionKey] = skillRank
                     end
@@ -238,7 +363,7 @@ local function getPlayerSkillByProfessionKey()
             if type(profIndex) == "number" then
                 local name, _, rank = GetProfessionInfo(profIndex)
                 if type(name) == "string" and type(rank) == "number" then
-                    local professionKey = ReagentData['reverseprofessions'][name]
+                    local professionKey = reverse[name]
                     if professionKey ~= nil and result[professionKey] == nil then
                         result[professionKey] = rank
                     end
@@ -272,7 +397,40 @@ local function addTradeMatsToTooltip(tooltip)
     ensureIndex()
     ensureDB()
 
-    local uses = TradeMats._indexByReagentName and TradeMats._indexByReagentName[name]
+    local hasRrc, hasMtsl = depsAvailable()
+    if not hasRrc then
+        warnMissingDepsOnce()
+        tooltip.__trademats_lastLink = nil
+        return
+    end
+
+    if not hasMtsl then
+        warnMissingDepsOnce()
+    end
+
+    local reagentItemId = getItemIdFromLink(link)
+    if type(reagentItemId) ~= "number" then
+        tooltip.__trademats_lastLink = nil
+        return
+    end
+
+    local cache = TradeMats._cacheUsesByReagentId and TradeMats._cacheUsesByReagentId[reagentItemId]
+    local uses
+    local enriched
+    if type(cache) == "table" and cache.uses ~= nil then
+        uses = cache.uses
+        enriched = cache.enriched and true or false
+    else
+        -- Backwards/old cache format: direct uses table.
+        uses = cache
+        enriched = false
+    end
+
+    -- Build if missing; rebuild if we previously built without MTSL but now have it.
+    if uses == nil or (hasMtsl and not enriched) then
+        uses = buildUsesForReagentId(reagentItemId)
+        TradeMats._cacheUsesByReagentId[reagentItemId] = { uses = uses, enriched = hasMtsl }
+    end
     if type(uses) ~= "table" or #uses == 0 then
         tooltip.__trademats_lastLink = nil
         return
@@ -367,12 +525,12 @@ local function createOptionsFrame()
     frame.subtitle:SetText("Profesiones a mostrar en el tooltip")
 
     local professionOrder = {}
-    local professions = (type(ReagentData) == "table" and ReagentData["professions"]) or {}
+    local professions = (type(MTSL_DATA) == "table" and type(MTSL_DATA["professions"]) == "table" and MTSL_DATA["professions"]) or {}
     for professionKey in pairs(professions) do
         professionOrder[#professionOrder + 1] = professionKey
     end
     table.sort(professionOrder, function(a, b)
-        return (professions[a] or a) < (professions[b] or b)
+        return (getProfessionNameByKey(a) or a) < (getProfessionNameByKey(b) or b)
     end)
 
     local startY = -60
@@ -381,7 +539,7 @@ local function createOptionsFrame()
 
     for i = 1, #professionOrder do
         local professionKey = professionOrder[i]
-        local professionName = professions[professionKey] or professionKey
+        local professionName = getProfessionNameByKey(professionKey) or professionKey
 
         local check = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
         check:SetPoint("TOPLEFT", 16, startY - (i - 1) * gapY)
@@ -406,10 +564,6 @@ local function createOptionsFrame()
 end
 
 local function openOptions()
-    if type(ReagentData) ~= "table" then
-        return
-    end
-    ensureReagentDataCraftedLoaded()
     ensureDB()
 
     local frame = createOptionsFrame()
@@ -512,6 +666,7 @@ f:SetScript("OnEvent", function(_, _, addonName)
     end
 
     ensureDB()
+    warnMissingDepsOnce()
     hookTooltips()
     createMinimapButton()
 
