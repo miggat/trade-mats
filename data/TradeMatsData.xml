@@ -2,6 +2,8 @@
   <Script file="global_variables.lua"/>
   <Script file="professions.lua"/>
 
+  <Script file="Reagent/data.lua"/>
+
   <Script file="Alchemy/skills.lua"/>
   <Script file="Blacksmithing/skills.lua"/>
   <Script file="Cooking/skills.lua"/>

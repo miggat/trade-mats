@@ -157,9 +157,9 @@ local function ensureDB()
 end
 
 local function depsAvailable()
-    local hasRrc = type(ReagentRecipeClassic_Reagents) == "table"
+    local hasReagents = type(TradeMats_Reagents) == "table" or type(ReagentRecipeClassic_Reagents) == "table"
     local hasMtsl = type(MTSL_DATA) == "table" and type(MTSL_DATA["skills"]) == "table"
-    return hasRrc, hasMtsl
+    return hasReagents, hasMtsl
 end
 
 local function warnMissingDepsOnce()
@@ -172,7 +172,7 @@ local function warnMissingDepsOnce()
     if not hasRrc or not hasMtsl then
         local missing = {}
         if not hasRrc then
-            missing[#missing + 1] = "ReagentRecipeClassic"
+            missing[#missing + 1] = "TradeMats reagent data (data/Reagent/data.lua)"
         end
         if not hasMtsl then
             missing[#missing + 1] = "TradeMats data (data/TradeMatsData.xml)"
@@ -254,11 +254,16 @@ end
 local function buildUsesForReagentId(reagentItemId)
     ensureMtslLookups()
 
-    if type(ReagentRecipeClassic_Reagents) ~= "table" then
+    local reagents = TradeMats_Reagents
+    if type(reagents) ~= "table" then
+        reagents = ReagentRecipeClassic_Reagents
+    end
+
+    if type(reagents) ~= "table" then
         return {}
     end
 
-    local spells = ReagentRecipeClassic_Reagents[reagentItemId]
+    local spells = reagents[reagentItemId]
     if type(spells) ~= "table" then
         return {}
     end
